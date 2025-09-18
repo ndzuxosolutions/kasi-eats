@@ -1,0 +1,141 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgis/postgis:15-3.3
+    container_name: kasi_eats_db
+    environment:
+      POSTGRES_DB: kasi_eats
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-password123}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init:/docker-entrypoint-initdb.d
+    networks:
+      - kasi_eats_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d kasi_eats"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: kasi_eats_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - kasi_eats_network
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Restaurant Dashboard
+  restaurant-dashboard:
+    build:
+      context: ./restaurant-dashboard
+      dockerfile: Dockerfile
+    container_name: kasi_eats_restaurant_dashboard
+    ports:
+      - "3001:3000"
+    environment:
+      - NODE_ENV=development
+      - REACT_APP_API_BASE_URL=http://localhost:3000
+      - REACT_APP_KINDE_DOMAIN=${KINDE_DOMAIN}
+      - REACT_APP_KINDE_CLIENT_ID=${KINDE_CLIENT_ID}
+      - REACT_APP_KINDE_REDIRECT_URI=http://localhost:3001/callback
+    volumes:
+      - ./restaurant-dashboard:/app
+      - /app/node_modules
+    networks:
+      - kasi_eats_network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Restaurant Manager
+  restaurant-manager:
+    build:
+      context: ./restaurant-manager
+      dockerfile: Dockerfile
+    container_name: kasi_eats_restaurant_manager
+    ports:
+      - "3002:3000"
+    environment:
+      - NODE_ENV=development
+      - REACT_APP_API_BASE_URL=http://localhost:3000
+      - REACT_APP_KINDE_DOMAIN=${KINDE_DOMAIN}
+      - REACT_APP_KINDE_CLIENT_ID=${KINDE_CLIENT_ID}
+      - REACT_APP_KINDE_REDIRECT_URI=http://localhost:3002/callback
+    volumes:
+      - ./restaurant-manager:/app
+      - /app/node_modules
+    networks:
+      - kasi_eats_network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # API Server
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile.simple
+    container_name: kasi_eats_api
+    ports:
+      - "3008:3007"
+    environment:
+      - NODE_ENV=development
+      - PORT=3007
+      - DATABASE_URL=postgresql://postgres:${DB_PASSWORD:-password123}@postgres:5432/kasi_eats
+      - REDIS_URL=redis://redis:6379
+      - JWT_SECRET=dev_secret_key_change_this_in_production_12345
+      - JWT_EXPIRY=7d
+      - KINDE_DOMAIN=${KINDE_DOMAIN}
+      - KINDE_CLIENT_ID=${KINDE_CLIENT_ID}
+      - KINDE_CLIENT_SECRET=${KINDE_CLIENT_SECRET}
+    volumes:
+      - ./api:/app
+      - /app/node_modules
+    networks:
+      - kasi_eats_network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Development tools (only in dev profile)
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: kasi_eats_pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@kasieats.co.za
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin123}
+    ports:
+      - "8080:80"
+    networks:
+      - kasi_eats_network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    profiles: ["dev"]
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  kasi_eats_network:
+    driver: bridge

@@ -1,0 +1,380 @@
+// Prisma schema for Kasi Eats food delivery platform
+// Supports PostgreSQL with PostGIS for spatial data
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// User management synchronized with Kinde
+model User {
+  id        String   @id @default(cuid())
+  kindeId   String   @unique // Kinde user ID
+  email     String   @unique
+  firstName String?
+  lastName  String?
+  phone     String?
+  avatar    String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relationships
+  customerProfile CustomerProfile?
+  driverProfile   DriverProfile?
+  restaurants     Restaurant[]
+
+  @@map("users")
+}
+
+// Customer-specific data
+model CustomerProfile {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  preferredLanguage String @default("en") // en, af, zu, xh
+
+  // Relationships
+  addresses CustomerAddress[]
+  orders    Order[]
+  reviews   Review[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("customer_profiles")
+}
+
+// Customer addresses with what3words integration
+model CustomerAddress {
+  id         String @id @default(cuid())
+  customerId String
+  customer   CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  label       String // "Home", "Work", etc.
+  address     String
+  city        String
+  province    String
+  postalCode  String?
+  country     String @default("ZA")
+
+  // what3words integration
+  what3words  String?
+  w3wLat      Float?
+  w3wLng      Float?
+  w3wLanguage String @default("en")
+
+  // PostGIS location data
+  latitude    Float
+  longitude   Float
+  // Note: PostGIS POINT type will be handled in migrations
+
+  isDefault   Boolean @default(false)
+  deliveryInstructions String?
+
+  // Relationships
+  orders Order[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("customer_addresses")
+}
+
+// Restaurant data with multi-tenancy via Kinde organizations
+model Restaurant {
+  id           String  @id @default(cuid())
+  kindeOrgId   String  @unique @map("kinde_org_id") // Kinde organization ID
+  ownerId      String  @map("owner_id")
+  owner        User    @relation(fields: [ownerId], references: [id])
+
+  name         String
+  description  String?
+  logo         String?
+  banner       String?
+  phone        String
+  email        String
+  website      String?
+
+  // Address and location
+  address      String
+  city         String
+  province     String
+  postalCode   String? @map("postal_code")
+  country      String @default("ZA")
+  latitude     Float
+  longitude    Float
+  // PostGIS POINT for spatial queries
+
+  // Business information
+  businessRegNumber String?
+  vatNumber        String?
+  cuisineTypes     String[] // Array of cuisine types
+  priceRange       String   @default("$$") // $, $$, $$$, $$$$
+
+  // Operating details
+  isActive         Boolean @default(true)
+  isAcceptingOrders Boolean @default(true)
+  deliveryRadius   Int     @default(10) // km
+  minimumOrder     Float   @default(0)
+  deliveryFee      Float   @default(0)
+  estimatedDeliveryTime Int @default(30) // minutes
+
+  // Commission and financial
+  commissionRate   Float @default(0.15) // 15%
+
+  // Operating hours (JSON format)
+  operatingHours   Json
+
+  // Ratings and reviews
+  averageRating    Float   @default(0)
+  totalReviews     Int     @default(0)
+  totalOrders      Int     @default(0)
+
+  // Relationships
+  menuCategories   MenuCategory[]
+  menuItems        MenuItem[]
+  orders           Order[]
+  reviews          Review[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("restaurants")
+}
+
+// Menu categories
+model MenuCategory {
+  id           String @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  name         String
+  description  String?
+  image        String?
+  sortOrder    Int    @default(0)
+  isActive     Boolean @default(true)
+
+  // Relationships
+  menuItems MenuItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("menu_categories")
+}
+
+// Menu items
+model MenuItem {
+  id           String @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  categoryId   String?
+  category     MenuCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  name         String
+  description  String
+  image        String?
+  price        Float
+  originalPrice Float? // For discounted items
+
+  // Item details
+  isActive     Boolean @default(true)
+  isAvailable  Boolean @default(true)
+  prepTime     Int     @default(15) // minutes
+
+  // Dietary information
+  isVegetarian Boolean @default(false)
+  isVegan      Boolean @default(false)
+  isHalal      Boolean @default(false)
+  isGlutenFree Boolean @default(false)
+  spiceLevel   Int     @default(0) // 0-5 scale
+
+  // Nutritional info (optional)
+  calories     Int?
+  allergens    String[] // Array of allergen types
+
+  // Statistics
+  orderCount   Int   @default(0)
+  averageRating Float @default(0)
+  reviewCount  Int   @default(0)
+
+  // Relationships
+  orderItems   OrderItem[]
+  reviews      Review[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("menu_items")
+}
+
+// Driver profiles
+model DriverProfile {
+  id           String @id @default(cuid())
+  userId       String @unique
+  user         User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  licenseNumber String @unique
+  vehicleType   String // motorcycle, bicycle, car
+  vehiclePlate  String
+  isVerified    Boolean @default(false)
+  isActive      Boolean @default(true)
+  isOnline      Boolean @default(false)
+
+  // Current location (updated in real-time)
+  currentLat    Float?
+  currentLng    Float?
+  lastLocationUpdate DateTime?
+
+  // Performance metrics
+  totalDeliveries Int @default(0)
+  averageRating   Float @default(0)
+  totalRatings    Int @default(0)
+
+  // Relationships
+  orders Order[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("driver_profiles")
+}
+
+// Orders
+model Order {
+  id           String @id @default(cuid())
+  orderNumber  String @unique
+
+  customerId   String
+  customer     CustomerProfile @relation(fields: [customerId], references: [id])
+
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id])
+
+  driverId     String?
+  driver       DriverProfile? @relation(fields: [driverId], references: [id])
+
+  addressId    String
+  address      CustomerAddress @relation(fields: [addressId], references: [id])
+
+  // Order details
+  status       OrderStatus @default(PENDING)
+  subtotal     Float
+  deliveryFee  Float
+  commission   Float
+  total        Float
+
+  // Special instructions
+  specialInstructions String?
+
+  // Timing
+  estimatedDeliveryTime DateTime?
+  preparedAt           DateTime?
+  pickedUpAt           DateTime?
+  deliveredAt          DateTime?
+
+  // Payment
+  paymentStatus PaymentStatus @default(PENDING)
+  paymentMethod String?
+  paymentId     String?
+
+  // Relationships
+  orderItems OrderItem[]
+  reviews    Review[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("orders")
+}
+
+// Order items
+model OrderItem {
+  id       String @id @default(cuid())
+  orderId  String
+  order    Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  menuItemId String
+  menuItem   MenuItem @relation(fields: [menuItemId], references: [id])
+
+  quantity     Int
+  unitPrice    Float
+  totalPrice   Float
+  specialNotes String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("order_items")
+}
+
+// Reviews and ratings
+model Review {
+  id       String @id @default(cuid())
+
+  customerId String
+  customer   CustomerProfile @relation(fields: [customerId], references: [id])
+
+  restaurantId String?
+  restaurant   Restaurant? @relation(fields: [restaurantId], references: [id])
+
+  menuItemId   String?
+  menuItem     MenuItem? @relation(fields: [menuItemId], references: [id])
+
+  orderId      String?
+  order        Order? @relation(fields: [orderId], references: [id])
+
+  rating       Int // 1-5
+  comment      String?
+  isVerified   Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("reviews")
+}
+
+// what3words API cache for cost optimization
+model What3wordsCache {
+  id          String @id @default(cuid())
+  words       String @unique
+  latitude    Float
+  longitude   Float
+  language    String @default("en")
+  country     String
+  district    String?
+  state       String?
+
+  // Cache metadata
+  expiresAt   DateTime
+  hitCount    Int @default(1)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("what3words_cache")
+}
+
+// Enums
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PREPARING
+  READY_FOR_PICKUP
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
